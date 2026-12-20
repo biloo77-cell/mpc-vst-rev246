@@ -2,7 +2,7 @@
   "name": "REV-246",
   "vendor": "ikloX",
   "uid": "Rv46",
-  "version": 1010,
+  "version": 1020,
   "so": "rev246.so",
   "params": "params.json",
   "effect": true,

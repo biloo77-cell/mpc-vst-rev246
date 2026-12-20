@@ -37,6 +37,7 @@ BODONI = os.path.join(HERE, "fonts", "BodoniModa[opsz,wght].ttf")   # the author
 SIGMAR = os.path.join(HERE, "fonts", "Sigmar-Regular.ttf")          # its cross (OFL, fonts/Sigmar-OFL.txt)
 
 PAGE_W, PAGE_H, PAGE_Y = 1280, 628, 86   # MPC's plugin area; layout y = skin y + PAGE_Y
+LEVER_W, LEVER_BOTTOM = 100, 596           # the levers' touch boxes (skin px; see the Levers block below)
 MAX_STRIP = 12288                         # slider strips (NOTES.md 2026-10-07)
 # The author's mark, engraved on the bare panel where upstream's LEVEL LEDs were erased (LEVEL_ERASE below,
 # page x 40..145, y 259..602), read bottom to top, low enough to clear the bottom screw.
@@ -89,6 +90,35 @@ def sx(ox):
 
 def sy(oy):
     return oy * S + PAD_Y
+
+
+# How far upstream's joy-up.png / joy-down.png move the cap from joy-mid.png (px of those 700 px pictures, measured).
+LEVER_SHIFT = {"joy-up.png": 100, "joy-down.png": -45}
+LEVER_FADE = 40   # px next to the middle line where the pressed half fades into the cap at rest
+
+
+def lever_pressed(moved, top):
+    """Upstream's lever pushed up (top=True) or down, for the half of the lever that half's touch button shows.
+    The skin cuts each lever into a top and a bottom button, so a pressed half sits next to the other half at rest;
+    upstream's pictures move the whole cap, which then broke at that line (half a cap up, half at rest). Here the
+    pressed half is upstream's moved picture at its outer edge, drawn back row by row (smoothly) to the cap at rest
+    at the middle line, so the cap stretches towards the way it's pushed and the two halves always meet."""
+    mid, mv = ui("joy-mid.png"), ui(moved)
+    n = mid.height
+    m, s = n // 2, LEVER_SHIFT[moved]
+    out = mid.copy()
+    for y in range(0, m) if top else range(m, n):
+        t = y / m if top else (n - y) / m          # 0 at the outer edge, 1 at the middle line
+        t = t * t * (3 - 2 * t)
+        src = min(n - 1.0, max(0.0, y - s * t))    # mv(y) shows mid(y + s): back to mid(y) at the middle line
+        y0 = int(src)
+        y1 = min(n - 1, y0 + 1)
+        r = Image.blend(mv.crop((0, y0, n, y0 + 1)), mv.crop((0, y1, n, y1 + 1)), src - y0)
+        d = m - y if top else y - m
+        if d < LEVER_FADE:
+            r = Image.blend(mid.crop((0, y, n, y + 1)), r, d / LEVER_FADE)
+        out.paste(r, (0, y))
+    return out.resize((JOY, JOY), Image.LANCZOS)
 
 
 def ui(name, size=None):
@@ -444,6 +474,7 @@ def page_reverb(lines):
 
 
     # Funnels: vertical sliders whose frames are the funnel with its lit segment.
+    global FUNNEL_BOX_BOTTOM
     for col, key in enumerate(JOYS):
         l0, r0 = FUNNEL_EDGES[0][1] + FUNNEL_DX[col], FUNNEL_EDGES[0][2] + FUNNEL_DX[col]
         fx = (l0 + r0) / 2
@@ -453,30 +484,38 @@ def page_reverb(lines):
         by_segment = {}
         frames = []
         for k in range(n):
-            seg = min(FUNNEL_SEGMENTS - 1, round(k / (n - 1) * (FUNNEL_SEGMENTS - 1)))
+            if key == "hf":
+                # HF has 11 steps (0..10) for N's LATE RT but only 10 elsewhere (x0.1 ... x1.0, steps 0..9): one
+                # segment per step, the top one from step 9, so x1.0 lights the top as upstream's funnel does
+                seg = min(FUNNEL_SEGMENTS - 1, round(k / (n - 1) * 10))
+            else:
+                seg = min(FUNNEL_SEGMENTS - 1, round(k / (n - 1) * (FUNNEL_SEGMENTS - 1)))
             if seg not in by_segment:
                 canvas = region.copy()
                 draw_funnel(canvas, col, seg, rox, roy)
                 by_segment[seg] = render_local(canvas, rox, roy, fbox)
             frames.append(by_segment[seg])
         name = save(strip(frames), "funnel_%s.png" % key)
+        FUNNEL_BOX_BOTTOM = fbox.y + fbox.h
         lines.append('slider_v %s w=%d h=%d label="" key=%s strip=%s frames=%d ns=0 vs=0 bw=%d'
                      % (fbox.centre(), fbox.w, fbox.h, key, name, n, fbox.w))
 
-    # Levers: the top half steps up, the bottom half down; the pressed half shows upstream's lever moved.
+    # Levers: the top half steps up, the bottom half down; the pressed half shows upstream's lever moved (lever_pressed).
     for col, key in enumerate(JOYS):
         jx = JOY_X[col]
         for half, (pkey, moved) in enumerate(((key + "_up", "joy-up.png"), (key + "_dn", "joy-down.png"))):
-            # the top half starts below the funnel slider's own (invisible) value label
-            top_trim = 34 if half == 0 else 0
-            hb = Box(sx(jx), sy(JOY_Y - JOY / 4 + top_trim / 2 if half == 0 else JOY_Y + JOY / 4), JOY * S,
-                     (JOY / 2 - top_trim) * S)
+            # Touch boxes as large as the panel allows (the Gen1 glass missed the old 87x28 / 87x43 ones, user
+            # 2026-12-19): LEVER_W wide (the closest columns are 105 px apart), the top half from just under the
+            # funnel slider's box to the lever's centre, the bottom half from there to LEVER_BOTTOM.
+            mid = sy(JOY_Y)
+            top, bottom = (FUNNEL_BOX_BOTTOM + 4, mid) if half == 0 else (mid, LEVER_BOTTOM)
+            hb = Box(sx(jx), (top + bottom) / 2, LEVER_W, bottom - top)
             rest = hb.render(comp)
             c = comp.copy()
             # the lever moved, over the panel without the resting lever: repaint the panel there first
             region = ui("main.png").crop((int(jx - JOY), int(JOY_Y - JOY), int(jx + JOY), int(JOY_Y + JOY)))
             c.alpha_composite(region, (int(cx_of(jx) - JOY), int(JOY_Y - JOY)))
-            paste_centred(c, ui(moved, (JOY, JOY)), cx_of(jx), JOY_Y)
+            paste_centred(c, lever_pressed(moved, half == 0), cx_of(jx), JOY_Y)
             pressed = hb.render(c)
             lines.append('button %s w=%d h=%d label="" key=%s img=%s img_on=%s'
                          % (hb.centre(), hb.w, hb.h, pkey, save(rest, "joy_%s_%d.png" % (key, half)),

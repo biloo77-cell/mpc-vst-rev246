@@ -1,4 +1,5 @@
 [
   {"id": "rev-246", "version": "1.0.0", "device": "MPC Live", "firmware": "3.10.1", "date": "2026-11-22"},
-  {"id": "rev-246", "version": "1.0.1", "device": "MPC Live", "firmware": "3.10.1", "date": "2026-11-23"}
+  {"id": "rev-246", "version": "1.0.1", "device": "MPC Live", "firmware": "3.10.1", "date": "2026-11-23"},
+  {"id": "rev-246", "version": "1.0.2", "device": "MPC Live", "firmware": "3.11.0", "date": "2026-12-20"}
 ]

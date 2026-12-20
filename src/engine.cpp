@@ -26,6 +26,7 @@ extern "C"
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <time.h>
 #include <vector>
 
 namespace
@@ -88,6 +89,8 @@ const double defaults[pCount] = {0, 7, 10, 8, 9, 8, 8, 100, 0, 100, params::defa
 #else
                                  0};
 #endif
+
+static_assert(params::numJoys == 6 && pHf - pLowpass == 5, "one lever per column, LOWPASS..HF in order");
 
 int keyIndex(const char* k)
 {
@@ -162,6 +165,10 @@ struct Instance
     size_t dryPos = 0;
     int ovlLeft = 0;         // samples OVL stays lit
     bool ovlReported = false; // what the host was last told (mpc_engine_changed)
+    // The levers' up / down buttons (see setParam): when each last took a press, and the columns they moved that the
+    // host has not been told about yet (bit per column, mpc_engine_changed).
+    long long leverPressMs[params::numJoys][2] = {};
+    unsigned leverMoved = 0;
 
     // One block's buffers (upstream's scratch channels).
     float engineIn0[maxBlock], engineIn1[maxBlock], wetL0[maxBlock], wetR0[maxBlock], wetL1[maxBlock], wetR1[maxBlock];
@@ -252,6 +259,49 @@ struct Instance
 
     bool on(int p) const { return v[p] >= switchOnThreshold; }
     int step(int p) const { return (int)std::lround(v[p]); }
+
+    // "<lever>_up" / "<lever>_dn" = 1: one step of that column, as upstream's lever. MPC sends a tap on a drawn button as
+    // two presses, finger down then finger up, 30 to 140 ms apart and with no release value between (wrapper
+    // set_param_now, docs/NOTES.md); taps in a row come 150 ms apart and more. So a press within leverRepeatMs of the
+    // last one this button took is the same tap. The wrapper's own debounce (250 ms) is off for these buttons: it
+    // also swallowed quick taps, and a press it swallowed never sprang back, leaving the lever drawn pushed.
+    static constexpr long long leverRepeatMs = 110;
+    bool leverPress(const char* key, const char* val)
+    {
+        const char* us = std::strrchr(key, '_');
+        if (!us || (std::strcmp(us, "_up") != 0 && std::strcmp(us, "_dn") != 0))
+            return false;
+        char base[16];
+        const auto bl = (size_t)(us - key);
+        if (bl >= sizeof base)
+            return false;
+        std::memcpy(base, key, bl);
+        base[bl] = 0;
+        const int i = keyIndex(base);
+        if (i < pLowpass || i > pHf)
+            return false;
+        if (std::atof(val) <= 0.5)
+            return true; // the wrapper's spring-back
+        const int col = i - pLowpass, up = us[1] == 'u';
+        timespec t;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        const long long now = t.tv_sec * 1000LL + t.tv_nsec / 1000000;
+        long long& last = leverPressMs[col][up];
+        const bool sameTap = last != 0 && now - last < leverRepeatMs;
+        last = now;
+        if (sameTap)
+            return true;
+        // Up to this program's top step (HF: 9 in S / M / L / E, 10 only in N); a value past it (left by N, a Q-Link
+        // or a preset) reads as the top step, so the lever counts from there.
+        const int top = params::joyMaxStep(program(), (params::Joy)col);
+        const int to = juce::jlimit(0, top, std::min(step(i), top) + (up ? 1 : -1));
+        if (to != step(i))
+        {
+            v[i] = to;
+            leverMoved |= 1u << col;
+        }
+        return true;
+    }
     params::Program program() const { return (params::Program)juce::jlimit(0, params::numPrograms - 1, step(pProgram)); }
 
     // Panel settings -> the engine's settings and the ramps' targets (upstream's applyParameters).
@@ -495,6 +545,20 @@ struct Instance
                 v[i] = std::atof(eq + 1);
             p = end + 1;
         }
+        clampHf();
+    }
+
+    // HF's top step is 10 only in N (LATE RT up to 2.0 s); elsewhere it is 9 (x1.0), and step 10 would read as x1.0
+    // too: the data wheel, a Q-Link or automation then turned it on through dead steps. So outside N the value is held
+    // at 9 and the host told (it reads 9 back and the wheel stops there); leaving N with HF past 9 brings it to 9.
+    void clampHf()
+    {
+        const int top = params::joyMaxStep(program(), params::Joy::hf);
+        if (v[pHf] > top)
+        {
+            v[pHf] = top;
+            leverMoved |= 1u << (pHf - pLowpass);
+        }
     }
 };
 
@@ -515,9 +579,14 @@ void setParam(void* inst, const char* key, const char* val)
         s->setState(val);
         return;
     }
+    if (s->leverPress(key, val))
+        return;
     const int i = keyIndex(key);
-    if (i >= 0)
-        s->v[i] = std::atof(val);
+    if (i < 0)
+        return;
+    s->v[i] = std::atof(val);
+    if (i == pHf || i == pProgram)
+        s->clampHf();
 }
 
 int getParam(void* inst, const char* key, char* buf, int len)
@@ -565,6 +634,13 @@ void process(void* inst, const int16_t* in, int16_t* out, int frames) { static_c
 int changedParam(void* inst, char* key, int len)
 {
     auto* s = static_cast<Instance*>(inst);
+    if (s->leverMoved)
+    {
+        const int col = __builtin_ctz(s->leverMoved);
+        s->leverMoved &= s->leverMoved - 1;
+        std::snprintf(key, (size_t)len, "%s", keys[pLowpass + col]);
+        return 1;
+    }
     const bool lit = s->ovlLeft > 0;
     if (lit == s->ovlReported)
         return 0;

@@ -10,7 +10,8 @@ the spirit of a mid-80s studio unit, to Akai MPC OS standalone devices as a VST2
   MODE: TRUE ST (default: one engine per input side, the dry keeps its channels) or ORIGINAL L+R > ST (upstream's
   original path: the input summed to the unit's mono input, half the CPU).
 - Two pages. **REVERB**: programme, the six levers (LOWPASS, DELAY, AMPL, LF x, RT, HF x; in N they read DELAY, SPAN,
-  EARLY RT and LATE RT, and RT is unused), MIX, PAN, the OVL light (a 0 dBFS clip light; upstream's LEVEL LEDs are
+  EARLY RT and LATE RT, and RT is unused; tap the top or bottom half of a lever for one step, or drag the funnel or
+  turn a Q-Link to move fast), MIX, PAN, the OVL light (a 0 dBFS clip light; upstream's LEVEL LEDs are
   left out). **SETUP**: input, output, FLOAT / 16-BIT, XFMR, MODE, width, ducker. All on Q-Links. Upstream's CAL is
   removed: the modelled A/D's full scale is fixed at 0 dBFS.
 - 70 presets in MPC's PRESET menu (upstream's factory list).
